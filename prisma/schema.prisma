@@ -1,0 +1,312 @@
+// prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enums mejorados
+enum EstadoServicio {
+  PENDIENTE
+  AGENDADO
+  COMPLETADO
+  PAGADO
+  CANCELADO
+}
+
+enum EstadoCotizacion {
+  PENDIENTE
+  ACEPTADO
+  RECHAZADO
+}
+
+// NUEVO: Para estandarizar pagos
+enum EstadoPago {
+  pendiente
+  aprobado
+  liberado
+  reembolsado
+}
+
+// --- MODELOS ---
+
+model usuarios {
+  id               String    @id @default(uuid())
+  email            String    @unique
+  hash_contrasena  String?
+  nombre           String
+  telefono         String?
+  rol              String    @default("cliente")
+  esta_verificado  Boolean   @default(false)
+  bloqueado        Boolean   @default(false)
+  token_verificacion String? @unique
+  token_expiracion DateTime?
+  creado_en        DateTime  @default(now())
+  actualizado_en   DateTime? @updatedAt
+  google_id        String?   @unique
+  url_foto_perfil  String?
+  fcm_token        String?
+  sms_enabled      Boolean   @default(false)
+
+  // Perfil Cliente
+  direccion             String?
+  preferencias_servicio String?
+
+  // Relaciones
+  perfil_profesional    perfiles_profesionales?
+  servicios_como_cliente servicios[] @relation("ServicioCliente")
+  servicios_como_profesional servicios[] @relation("ServicioProfesional")
+  resenas_escritas      resenas[]
+  mensajes_enviados     mensajes[] @relation("MensajeRemitente")
+  mensajes_recibidos    mensajes[] @relation("MensajeDestinatario")
+  notificaciones        notificaciones[]
+  pagos_como_cliente    pagos[] @relation("PagoCliente")
+  pagos_como_profesional pagos[] @relation("PagoProfesional")
+  
+  // Agregamos relaciones inversas faltantes para evitar warnings de Prisma
+  disponibilidad        disponibilidad[] @relation("DisponibilidadProfesional")
+  reservas_realizadas   disponibilidad[] @relation("DisponibilidadReservadaCliente")
+  cotizaciones_cliente  cotizaciones[]   @relation("CotizacionCliente")
+  cotizaciones_pro      cotizacion_respuestas[] @relation("CotizacionRespuestaProfesional")
+  verification_request  verification_requests?
+  servicios_recurrrentes_cliente servicios_recurrrentes[] @relation("ServicioRecurrenteCliente")
+  servicios_recurrrentes_profesional servicios_recurrrentes[] @relation("ServicioRecurrenteProfesional")
+  favoritos_cliente     favoritos[] @relation("FavoritoCliente")
+  favoritos_profesional favoritos[] @relation("FavoritoProfesional")
+  logros_obtenidos      logros_usuario[]
+
+  // Configuración
+  notificaciones_push     Boolean @default(true)
+  notificaciones_email    Boolean @default(true)
+  notificaciones_sms      Boolean @default(false)
+  notificaciones_servicios Boolean @default(true)
+  notificaciones_mensajes Boolean @default(true)
+  notificaciones_pagos    Boolean @default(true)
+  notificaciones_marketing Boolean @default(false)
+
+  @@index([rol])
+  @@index([esta_verificado])
+}
+
+model perfiles_profesionales {
+  usuario_id       String   @id
+  usuario          usuarios @relation(fields: [usuario_id], references: [id])
+
+  especialidad     String
+  especialidades   String?  // JSON
+  anos_experiencia Int?
+  zona_cobertura   String
+  latitud          Float?
+  longitud         Float?
+
+  tipo_tarifa      String   @default("hora")
+  tarifa_hora      Float?
+  tarifa_servicio  Float?
+  tarifa_convenio  String?
+
+  descripcion      String?
+  url_foto_perfil  String?
+  url_foto_portada String?
+  esta_disponible  Boolean  @default(true)
+  calificacion_promedio Float?
+  estado_verificacion String @default("pendiente")
+  verificado_en    DateTime?
+  url_documento_verificacion String?
+
+  @@index([especialidad])
+  @@index([latitud, longitud]) // Clave para búsqueda Geoespacial
+  @@index([calificacion_promedio])
+}
+
+model servicios {
+  id               String         @id @default(uuid())
+  cliente_id       String
+  cliente          usuarios       @relation("ServicioCliente", fields: [cliente_id], references: [id])
+  profesional_id   String
+  profesional      usuarios       @relation("ServicioProfesional", fields: [profesional_id], references: [id])
+  descripcion      String
+  estado           EstadoServicio @default(PENDIENTE)
+  fecha_agendada   DateTime?
+  creado_en        DateTime       @default(now())
+  completado_en    DateTime?
+  es_urgente       Boolean        @default(false)
+  
+  resena           resenas?
+  pago             pagos?
+  slot_reservado   disponibilidad?
+  
+  servicio_recurrente_id String?
+  servicio_recurrente servicios_recurrrentes? @relation(fields: [servicio_recurrente_id], references: [id])
+
+  @@index([cliente_id])
+  @@index([profesional_id])
+  @@index([estado])
+}
+
+model resenas {
+  id            String    @id @default(uuid())
+  servicio_id   String    @unique
+  servicio      servicios @relation(fields: [servicio_id], references: [id])
+  cliente_id    String
+  cliente       usuarios  @relation(fields: [cliente_id], references: [id])
+  calificacion  Int
+  comentario    String?
+  url_foto      String?
+  creado_en     DateTime  @default(now())
+
+  @@index([servicio_id])
+}
+
+model mensajes {
+  id              String   @id @default(uuid())
+  remitente_id    String
+  remitente       usuarios @relation("MensajeRemitente", fields: [remitente_id], references: [id])
+  destinatario_id String
+  destinatario    usuarios @relation("MensajeDestinatario", fields: [destinatario_id], references: [id])
+  contenido       String
+  url_imagen      String?
+  servicio_id     String?  // Opcional: Vincular mensaje a servicio
+  esta_leido      Boolean  @default(false)
+  creado_en       DateTime @default(now())
+
+  @@index([remitente_id, destinatario_id])
+  @@index([creado_en])
+}
+
+model pagos {
+  id              String   @id @default(uuid())
+  servicio_id     String   @unique
+  servicio        servicios @relation(fields: [servicio_id], references: [id])
+  cliente_id      String
+  cliente         usuarios  @relation("PagoCliente", fields: [cliente_id], references: [id])
+  profesional_id  String
+  profesional     usuarios  @relation("PagoProfesional", fields: [profesional_id], references: [id])
+  
+  monto_total          Float
+  comision_plataforma  Float
+  monto_profesional    Float
+  mercado_pago_id      String? @unique
+  mercado_pago_preference_id String? // Agregado para soportar el flujo de MP
+  
+  estado           String   @default("pendiente") // O usar enum EstadoPago
+  metodo_pago      String?
+  fecha_pago       DateTime?
+  fecha_liberacion DateTime?
+  url_comprobante  String?
+  creado_en        DateTime @default(now())
+
+  @@index([cliente_id])
+  @@index([profesional_id])
+}
+
+model notificaciones {
+  id         String   @id @default(uuid())
+  usuario_id String
+  usuario    usuarios @relation(fields: [usuario_id], references: [id])
+  tipo       String
+  mensaje    String
+  metadata   String?  // JSON stringificado para datos extra
+  esta_leido Boolean  @default(false)
+  creado_en  DateTime @default(now())
+}
+
+// --- OTROS MODELOS DE SOPORTE ---
+
+model disponibilidad {
+  id              String   @id @default(uuid())
+  profesional_id  String
+  profesional     usuarios @relation("DisponibilidadProfesional", fields: [profesional_id], references: [id])
+  fecha           DateTime
+  hora_inicio     DateTime
+  hora_fin        DateTime
+  esta_disponible Boolean  @default(true)
+  reservado_por   String?
+  reservado_cliente usuarios? @relation("DisponibilidadReservadaCliente", fields: [reservado_por], references: [id])
+  reservado_en    DateTime?
+  servicio_id     String?   @unique
+  servicio        servicios? @relation(fields: [servicio_id], references: [id])
+
+  @@index([profesional_id, fecha])
+}
+
+model cotizaciones {
+  id              String   @id @default(uuid())
+  cliente_id      String
+  cliente         usuarios @relation("CotizacionCliente", fields: [cliente_id], references: [id])
+  descripcion     String
+  zona_cobertura  String?
+  documento_url   String?
+  estado          String   @default("pendiente")
+  comentario_admin String?
+  creado_en       DateTime @default(now())
+  respuestas      cotizacion_respuestas[]
+}
+
+model cotizacion_respuestas {
+  id             String       @id @default(uuid())
+  cotizacion_id  String
+  cotizacion     cotizaciones @relation(fields: [cotizacion_id], references: [id])
+  profesional_id String
+  profesional    usuarios     @relation("CotizacionRespuestaProfesional", fields: [profesional_id], references: [id])
+  precio         Float?
+  comentario     String?
+  estado         EstadoCotizacion @default(PENDIENTE)
+  creado_en      DateTime     @default(now())
+  
+  @@unique([cotizacion_id, profesional_id])
+}
+
+model verification_requests {
+  id             String   @id @default(uuid())
+  usuario_id     String   @unique
+  usuario        usuarios @relation(fields: [usuario_id], references: [id])
+  documento_url  String
+  estado         String   @default("pendiente")
+  comentario_admin String?
+  creado_en      DateTime @default(now())
+}
+
+model servicios_recurrrentes {
+  id              String   @id @default(uuid())
+  cliente_id      String
+  cliente         usuarios @relation("ServicioRecurrenteCliente", fields: [cliente_id], references: [id])
+  profesional_id  String
+  profesional     usuarios @relation("ServicioRecurrenteProfesional", fields: [profesional_id], references: [id])
+  descripcion     String
+  frecuencia      String
+  fecha_inicio    DateTime
+  servicios_generados servicios[]
+}
+
+model favoritos {
+  id             String   @id @default(uuid())
+  cliente_id     String
+  cliente        usuarios @relation("FavoritoCliente", fields: [cliente_id], references: [id])
+  profesional_id String
+  profesional    usuarios @relation("FavoritoProfesional", fields: [profesional_id], references: [id])
+  creado_en      DateTime @default(now())
+  @@unique([cliente_id, profesional_id])
+}
+
+model logros {
+  id             String   @id @default(uuid())
+  nombre         String
+  descripcion    String
+  icono          String
+  puntos         Int      @default(0)
+  logros_usuario logros_usuario[]
+}
+
+model logros_usuario {
+  id         String   @id @default(uuid())
+  usuario_id String
+  usuario    usuarios @relation(fields: [usuario_id], references: [id])
+  logro_id   String
+  logro      logros   @relation(fields: [logro_id], references: [id])
+  obtenido_en DateTime @default(now())
+  @@unique([usuario_id, logro_id])
+}
